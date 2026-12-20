@@ -10,7 +10,11 @@ inspecting the response headers Garmin actually sends.
 
 from unittest.mock import MagicMock, patch
 
-from waypoint.link_probe import evaluate_frame_policy, probe_iframe_embeddable
+from waypoint.link_probe import (
+    evaluate_cookie_policy,
+    evaluate_frame_policy,
+    probe_iframe_embeddable,
+)
 
 
 def test_no_restrictive_headers_allows_embedding():
@@ -50,9 +54,49 @@ def test_csp_without_frame_ancestors_directive_allows_embedding():
     assert evaluate_frame_policy(headers) is True
 
 
-def _fake_response(headers):
+# Cookies: a cross-origin iframe neither stores nor sends SameSite=Lax/Strict
+# cookies, so a page that depends on one (Garmin's livetrack_csrf, needed for
+# every /api/v2/sessions call) loads but stays empty inside our iframe.
+
+
+def test_no_cookies_allows_embedding():
+    assert evaluate_cookie_policy([]) is True
+
+
+def test_samesite_none_cookie_allows_embedding():
+    assert evaluate_cookie_policy(["a=1; Path=/; SameSite=None; Secure"]) is True
+
+
+def test_samesite_lax_cookie_blocks_embedding():
+    assert evaluate_cookie_policy(["a=1; Path=/; Secure; HttpOnly; SameSite=lax"]) is False
+
+
+def test_samesite_strict_cookie_blocks_embedding():
+    assert evaluate_cookie_policy(["a=1; SameSite=Strict"]) is False
+
+
+def test_cookie_without_samesite_blocks_embedding():
+    # Browsers default a missing SameSite attribute to Lax.
+    assert evaluate_cookie_policy(["a=1; Path=/; Secure"]) is False
+
+
+def test_samesite_attribute_is_case_insensitive():
+    assert evaluate_cookie_policy(["a=1; samesite = NONE ; Secure"]) is True
+
+
+def test_garmin_mixed_cookies_block_embedding():
+    cookies = [
+        "livetrack_csrf=Fe26.2*1*abc; Path=/; Secure; HttpOnly; SameSite=lax",
+        "__cflb=02Di; HttpOnly; SameSite=None; Secure; Path=/; "
+        "Expires=Mon, 21 Dec 2026 14:02:48 GMT",
+    ]
+    assert evaluate_cookie_policy(cookies) is False
+
+
+def _fake_response(headers, set_cookies=()):
     response = MagicMock()
     response.headers = headers
+    response.raw.headers.getlist.return_value = list(set_cookies)
     response.status_code = 200
     return response
 
@@ -85,5 +129,19 @@ def test_probe_fails_safe_to_redirect_on_network_error():
 def test_probe_fails_safe_to_redirect_on_non_2xx_status():
     response = _fake_response({})
     response.status_code = 403
+    with patch("waypoint.link_probe.requests.get", return_value=response):
+        assert probe_iframe_embeddable("https://livetrack.garmin.com/session/a/token/1") is False
+
+
+def test_probe_returns_false_when_response_sets_samesite_lax_cookie():
+    response = _fake_response({}, ["livetrack_csrf=x; Path=/; SameSite=lax"])
+    with patch("waypoint.link_probe.requests.get", return_value=response):
+        assert probe_iframe_embeddable("https://livetrack.garmin.com/session/a/token/1") is False
+    response.raw.headers.getlist.assert_called_with("Set-Cookie")
+
+
+def test_probe_fails_safe_when_cookie_headers_unreadable():
+    response = _fake_response({})
+    response.raw.headers.getlist.side_effect = AttributeError("no raw headers")
     with patch("waypoint.link_probe.requests.get", return_value=response):
         assert probe_iframe_embeddable("https://livetrack.garmin.com/session/a/token/1") is False
