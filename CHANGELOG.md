@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/bin101/waypoint/compare/v0.3.0...v0.3.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* fall back to redirect when link sets SameSite cookies ([#9](https://github.com/bin101/waypoint/issues/9)) ([7b3b890](https://github.com/bin101/waypoint/commit/7b3b890845edaa93ae3b42a9fda2168e561c0832))
+
 ## [0.3.0](https://github.com/bin101/waypoint/compare/v0.2.1...v0.3.0) (2026-07-10)
 
 
