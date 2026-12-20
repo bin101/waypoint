@@ -52,7 +52,12 @@ non-root filesystem layout and a mounted state volume).
   headers, body never downloaded) and hands the response headers to the pure
   `evaluate_frame_policy(headers) -> bool`, which checks `X-Frame-Options` (any value blocks us,
   since we're never same-origin as `livetrack.garmin.com`) and `Content-Security-Policy:
-  frame-ancestors` (only an absent directive or an explicit `*` is treated as permissive). Fails
+  frame-ancestors` (only an absent directive or an explicit `*` is treated as permissive), plus the
+  pure `evaluate_cookie_policy(set_cookies) -> bool`, which rejects any `Set-Cookie` not marked
+  `SameSite=None` (Lax/Strict/missing cookies are dropped in a cross-site iframe — Garmin's
+  `livetrack_csrf` is `SameSite=lax`, so the framed app loads but every data call 403s, silently).
+  Set-Cookie values are read individually via `response.raw.headers.getlist(...)`, since requests'
+  merged header joins them with commas that collide with `Expires` dates. Fails
   safe to `False` on any network error or non-2xx status — the redirect fallback always works, so
   when in doubt, use it. This exists because a browser cannot reliably detect from the parent page
   that a cross-origin iframe was blocked (no `onerror`, `contentWindow` still exists) — the decision
@@ -145,6 +150,8 @@ hand-edit it or hand-create release tags, or the version, the tag, and `CHANGELO
 - `probe_iframe_embeddable` must never raise and must default to `False` (redirect) on any
   ambiguity (network error, timeout, non-2xx, unparseable header) — the redirect page is the one
   path that always works, so failure must never accidentally select the iframe path instead.
+- The probe must keep treating any `Set-Cookie` without `SameSite=None` as not embeddable — a page
+  that frames fine header-wise can still be silently empty without its cookies.
 - `render_page` must keep escaping `link` for HTML-attribute contexts (`html.escape(..., quote=True)`
   → `link_attr`) and JSON-encoding it for the inline-JS context (`json.dumps` → `link_js`) — never
   interpolate the raw string again. The admin override isn't guaranteed to match
